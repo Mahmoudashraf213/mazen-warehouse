@@ -65,7 +65,6 @@ export const addProduct = async (req, res, next) => {
 
 // Update Product
 export const updateProduct = async (req, res, next) => {
-
   const { productId } = req.params;
 
   const {
@@ -73,15 +72,13 @@ export const updateProduct = async (req, res, next) => {
     description,
     unitPrice,
     unitsPerBox,
+    boxesInStock,
     retailPrice,
-    stock,
   } = req.body;
-
 
   // check product exists
   const product =
     await Product.findById(productId);
-
 
   if (!product) {
     return next(
@@ -89,32 +86,26 @@ export const updateProduct = async (req, res, next) => {
     );
   }
 
-
   // format name
   const formattedName =
     name?.trim().toLowerCase();
-
 
   // check duplicate name
   if (
     formattedName &&
     formattedName !== product.name
   ) {
-
     const nameExist =
       await Product.findOne({
         name: formattedName,
       });
-
 
     if (nameExist) {
       return next(
         new AppError(messages.product.nameTaken, 409)
       );
     }
-
   }
-
 
   // final values
   const finalUnitPrice =
@@ -123,17 +114,18 @@ export const updateProduct = async (req, res, next) => {
   const finalUnitsPerBox =
     unitsPerBox ?? product.unitsPerBox;
 
-  const finalStock =
-    stock ?? product.stock;
-
+  const finalBoxesInStock =
+    boxesInStock ?? product.boxesInStock;
 
   // calculations
   const boxPrice =
     finalUnitPrice * finalUnitsPerBox;
 
-  const totalUnits =
-    finalStock * finalUnitsPerBox;
+  const stock =
+    finalBoxesInStock * finalUnitsPerBox;
 
+  const totalUnits =
+    stock;
 
   // update fields
   product.name =
@@ -148,8 +140,11 @@ export const updateProduct = async (req, res, next) => {
   product.unitsPerBox =
     finalUnitsPerBox;
 
+  product.boxesInStock =
+    finalBoxesInStock;
+
   product.stock =
-    finalStock;
+    stock;
 
   product.boxPrice =
     boxPrice;
@@ -160,11 +155,9 @@ export const updateProduct = async (req, res, next) => {
   product.retailPrice =
     retailPrice ?? product.retailPrice;
 
-
   // save
   const updatedProduct =
     await product.save();
-
 
   if (!updatedProduct) {
     return next(
@@ -284,14 +277,16 @@ export const getProductById = async (req, res, next) => {
 export const deleteProductById = async (req, res, next) => {
   const { productId } = req.params;
 
-  if (!productId) {
-    return next(new AppError(messages.product.notExist, 400));
-  }
-
-  const product = await Product.findById(productId);
+  const product =
+    await Product.findById(productId);
 
   if (!product) {
-    return next(new AppError(messages.product.notExist, 404));
+    return next(
+      new AppError(
+        messages.product.notExist,
+        404
+      )
+    );
   }
 
   await product.deleteOne();
