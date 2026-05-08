@@ -19,13 +19,11 @@ const applyInvoiceCalculations = (invoice) => {
   invoice.subTotal = subTotal;
   invoice.totalAmount = subTotal - (invoice.discount || 0);
 
-  // normal due calculation
-  invoice.dueAmount = Math.max(
-    invoice.totalAmount - (invoice.paidAmount || 0),
-    0
-  );
+  const paid = invoice.paidAmount || 0;
 
-  // CASH LOGIC (IMPORTANT ADDITION)
+  invoice.dueAmount = Math.max(invoice.totalAmount - paid, 0);
+
+  // STATUS LOGIC (FIXED)
   if (invoice.paymentMethod === paymentMethods.CASH) {
     invoice.paidAmount = invoice.totalAmount;
     invoice.dueAmount = 0;
@@ -33,10 +31,9 @@ const applyInvoiceCalculations = (invoice) => {
     return;
   }
 
-  // status logic for CREDIT
-  if (invoice.dueAmount <= 0) {
+  if (invoice.dueAmount === 0) {
     invoice.status = invoiceStatus.PAID;
-  } else if (invoice.paidAmount > 0) {
+  } else if (paid > 0) {
     invoice.status = invoiceStatus.PARTIAL;
   } else {
     invoice.status = invoiceStatus.UNPAID;
@@ -59,6 +56,9 @@ export const createInvoice = async (req, res, next) => {
   try {
     let customer = null;
 
+    // ==============================
+    // CUSTOMER CHECK
+    // ==============================
     if (customerId) {
       customer = await Customer.findById(customerId).session(session);
 
@@ -69,40 +69,65 @@ export const createInvoice = async (req, res, next) => {
 
     const updatedItems = [];
 
+    // ==============================
+    // ITEMS LOOP
+    // ==============================
     for (const item of items) {
       const product = await Product.findById(item.productId).session(session);
 
+      // ❌ STOP IF PRODUCT NOT FOUND
       if (!product) {
         throw new AppError(messages.product.notExist, 404);
       }
 
-      if (product.stock < item.quantity) {
+      const unitType = item.unitType || "UNIT";
+
+      // ==============================
+      // BOX / UNIT CALCULATION
+      // ==============================
+      const quantityInUnits =
+        unitType === "BOX"
+          ? item.quantity * product.unitsPerBox
+          : item.quantity;
+
+      // ❌ OUT OF STOCK CHECK
+      if (product.stock < quantityInUnits) {
         throw new AppError(messages.product.outOfStock, 400);
       }
 
-      // unit price logic
+      // ==============================
+      // PRICE LOGIC
+      // ==============================
       const finalUnitPrice =
         paymentMethod === paymentMethods.CASH
           ? product.unitPrice
           : item.unitPrice ?? product.unitPrice;
 
-      // calculate total price correctly
-      const totalPrice = finalUnitPrice * item.quantity;
+      const totalPrice = finalUnitPrice * quantityInUnits;
 
+      // ==============================
+      // PUSH ITEM
+      // ==============================
       updatedItems.push({
         productId: product._id,
         quantity: item.quantity,
+        unitType,
         unitPrice: finalUnitPrice,
         totalPrice,
       });
 
-      // update stock
-      product.stock -= item.quantity;
-      product.totalUnits = product.stock * product.unitsPerBox;
+      // ==============================
+      // UPDATE STOCK
+      // ==============================
+      product.stock -= quantityInUnits;
+      product.totalUnits = product.stock;
 
       await product.save({ session });
     }
 
+    // ==============================
+    // CREATE INVOICE
+    // ==============================
     const invoice = new Invoice({
       customerId,
       items: updatedItems,
@@ -111,10 +136,11 @@ export const createInvoice = async (req, res, next) => {
       paymentMethod,
     });
 
-    // calculations
     applyInvoiceCalculations(invoice);
 
-    // customer credit logic
+    // ==============================
+    // CREDIT LOGIC
+    // ==============================
     if (
       paymentMethod === paymentMethods.CREDIT &&
       customer &&
