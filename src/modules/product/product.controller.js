@@ -5,22 +5,17 @@ import { messages } from "../../utils/constant/messages.js";
 
 // Add Product
 export const addProduct = async (req, res, next) => {
-
   const {
     name,
     description,
     unitPrice,
     unitsPerBox,
+    boxesInStock,
     retailPrice,
-    stock,
   } = req.body;
 
-
-  // format name
   const formattedName = name?.trim().toLowerCase();
 
-
-  // check product exists
   const productExist = await Product.findOne({
     name: formattedName,
   });
@@ -31,32 +26,28 @@ export const addProduct = async (req, res, next) => {
     );
   }
 
-
-  // calculations
   const boxPrice =
     unitPrice * unitsPerBox;
 
   const totalUnits =
-    stock * unitsPerBox;
+    boxesInStock * unitsPerBox;
 
+  const stock = totalUnits;
 
-  // create product
   const product = new Product({
     name: formattedName,
     description,
     unitPrice,
     unitsPerBox,
+    boxesInStock,
     stock,
     boxPrice,
     totalUnits,
     retailPrice,
   });
 
-
-  // save
   const createdProduct =
     await product.save();
-
 
   if (!createdProduct) {
     return next(
@@ -64,13 +55,11 @@ export const addProduct = async (req, res, next) => {
     );
   }
 
-
   return res.status(201).json({
     success: true,
     message: messages.product.created,
     data: createdProduct,
   });
-
 };
 
 

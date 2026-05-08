@@ -7,7 +7,12 @@ export const generalFields = {
   email: joi.string().email(),
   phone: joi.string().trim(),
   code: joi.string().trim(),
-  password: joi.string().pattern(new RegExp(/^(?=.*?[A-Z])(?=.*?[a-z])(?=.*?[0-9])(?=.*?[#?!@$%^&*-]).{8,}$/)),  secondPhone: joi.string().trim(),
+  password: joi.string().pattern(
+    new RegExp(
+      /^(?=.*?[A-Z])(?=.*?[a-z])(?=.*?[0-9])(?=.*?[#?!@$%^&*-]).{8,}$/
+    )
+  ),
+  secondPhone: joi.string().trim(),
   number: joi.number(),
   price: joi.number().min(0),
   quantity: joi.number().min(1),
@@ -18,13 +23,17 @@ export const generalFields = {
   notes: joi.string().trim(),
   unitPrice: joi.number().min(0),
   unitsPerBox: joi.number().min(1),
+  boxesInStock: joi.number().min(0),
   stock: joi.number().min(0),
   retailPrice: joi.number().min(0),
   companyName: joi.string().trim(),
   address: joi.string().trim(),
-  paymentMethod: joi.string().valid(...Object.values(paymentMethods)),
-  status: joi.string().valid(...Object.values(invoiceStatus)),
-
+  paymentMethod: joi.string().valid(
+    ...Object.values(paymentMethods)
+  ),
+  status: joi.string().valid(
+    ...Object.values(invoiceStatus)
+  ),
   items: joi.array().items(
     joi.object({
       productId: joi.string().hex().length(24).required(),
@@ -32,7 +41,6 @@ export const generalFields = {
       unitPrice: joi.number().min(0).required(),
     })
   ),
-
   returnItems: joi.array().items(
     joi.object({
       productId: joi.string().hex().length(24).required(),
