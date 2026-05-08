@@ -18,7 +18,22 @@ const applyInvoiceCalculations = (invoice) => {
 
   invoice.subTotal = subTotal;
   invoice.totalAmount = subTotal - (invoice.discount || 0);
-  invoice.dueAmount = Math.max(invoice.totalAmount - (invoice.paidAmount || 0), 0);
+
+  // normal due calculation
+  invoice.dueAmount = Math.max(
+    invoice.totalAmount - (invoice.paidAmount || 0),
+    0
+  );
+
+  // CASH LOGIC (IMPORTANT ADDITION)
+  if (invoice.paymentMethod === paymentMethods.CASH) {
+    invoice.paidAmount = invoice.totalAmount;
+    invoice.dueAmount = 0;
+    invoice.status = invoiceStatus.PAID;
+    return;
+  }
+
+  // status logic for CREDIT
   if (invoice.dueAmount <= 0) {
     invoice.status = invoiceStatus.PAID;
   } else if (invoice.paidAmount > 0) {
@@ -30,76 +45,102 @@ const applyInvoiceCalculations = (invoice) => {
 
 // Create Invoice
 export const createInvoice = async (req, res, next) => {
-  const { customerId, items, discount = 0, paidAmount = 0, paymentMethod } =
-    req.body;
+  const session = await mongoose.startSession();
+  session.startTransaction();
 
-  let customer = null;
-
-  if (customerId) {
-    customer = await Customer.findById(customerId);
-    if (!customer) {
-      return next(new AppError(messages.customer.notExist, 404));
-    }
-  }
-
-  const updatedItems = [];
-
-  for (const item of items) {
-    const product = await Product.findById(item.productId);
-
-    if (!product) {
-      return next(new AppError(messages.product.notExist, 404));
-    }
-
-    if (product.stock < item.quantity) {
-      return next(new AppError(messages.product.outOfStock, 400));
-    }
-
-    updatedItems.push({
-      productId: product._id,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      totalPrice: 0,
-    });
-    product.stock -= item.quantity;
-    product.totalUnits = product.stock * product.unitsPerBox;
-    await product.save();
-  }
-
-  const invoice = new Invoice({
+  const {
     customerId,
-    items: updatedItems,
-    discount,
-    paidAmount,
+    items,
+    discount = 0,
+    paidAmount = 0,
     paymentMethod,
-  });
+  } = req.body;
 
-  // apply calculations 
-  applyInvoiceCalculations(invoice);
+  try {
+    let customer = null;
 
-  // credit logic
-  if (
-    paymentMethod === paymentMethods.CREDIT &&
-    customer &&
-    customer.allowCredit
-  ) {
-    customer.balance += invoice.dueAmount;
-    await customer.save();
+    if (customerId) {
+      customer = await Customer.findById(customerId).session(session);
+
+      if (!customer) {
+        throw new AppError(messages.customer.notExist, 404);
+      }
+    }
+
+    const updatedItems = [];
+
+    for (const item of items) {
+      const product = await Product.findById(item.productId).session(session);
+
+      if (!product) {
+        throw new AppError(messages.product.notExist, 404);
+      }
+
+      if (product.stock < item.quantity) {
+        throw new AppError(messages.product.outOfStock, 400);
+      }
+
+      // unit price logic
+      const finalUnitPrice =
+        paymentMethod === paymentMethods.CASH
+          ? product.unitPrice
+          : item.unitPrice ?? product.unitPrice;
+
+      // calculate total price correctly
+      const totalPrice = finalUnitPrice * item.quantity;
+
+      updatedItems.push({
+        productId: product._id,
+        quantity: item.quantity,
+        unitPrice: finalUnitPrice,
+        totalPrice,
+      });
+
+      // update stock
+      product.stock -= item.quantity;
+      product.totalUnits = product.stock * product.unitsPerBox;
+
+      await product.save({ session });
+    }
+
+    const invoice = new Invoice({
+      customerId,
+      items: updatedItems,
+      discount,
+      paidAmount,
+      paymentMethod,
+    });
+
+    // calculations
+    applyInvoiceCalculations(invoice);
+
+    // customer credit logic
+    if (
+      paymentMethod === paymentMethods.CREDIT &&
+      customer &&
+      customer.allowCredit
+    ) {
+      customer.balance += invoice.dueAmount;
+      await customer.save({ session });
+    }
+
+    const createdInvoice = await invoice.save({ session });
+
+    await session.commitTransaction();
+
+    return res.status(201).json({
+      success: true,
+      message: messages.invoice.created,
+      data: createdInvoice,
+    });
+
+  } catch (error) {
+    await session.abortTransaction();
+    return next(error);
+  } finally {
+    session.endSession();
   }
-
-  const createdInvoice = await invoice.save();
-
-  if (!createdInvoice) {
-    return next(new AppError(messages.invoice.failToCreate, 500));
-  }
-
-  return res.status(201).json({
-    success: true,
-    message: messages.invoice.created,
-    data: createdInvoice,
-  });
 };
-
 // Update Invoice
 export const updateInvoice = async (req, res, next) => {
   const { invoiceId } = req.params;
