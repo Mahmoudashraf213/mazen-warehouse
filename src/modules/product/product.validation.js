@@ -9,6 +9,7 @@ export const addProductSchema = joi.object({
   unitsPerBox: generalFields.unitsPerBox.required(),
   retailPrice: generalFields.retailPrice.optional(),
   stock: generalFields.stock.optional(),
+  boxesInStock: generalFields.boxesInStock.required(),
 });
 
 // Update product schema
