@@ -22,6 +22,15 @@ export const updateProductSchema = joi.object({
   productId: generalFields.objectId.required(),
 });
 
+// Update product stock schema
+export const updateProductStockSchema = joi.object({
+  productId: generalFields.objectId.required(),
+  quantity: joi.number().integer().min(1).required(),
+  operation: joi.string()
+    .valid("ADD", "REMOVE")
+    .required(),
+});
+
 
 // Get product by id schema
 export const getProductByIdSchema = joi.object({
