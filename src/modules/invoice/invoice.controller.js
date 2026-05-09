@@ -61,7 +61,6 @@ export const createInvoice = async (req, res, next) => {
     // ==============================
     if (customerId) {
       customer = await Customer.findById(customerId).session(session);
-
       if (!customer) {
         throw new AppError(messages.customer.notExist, 404);
       }
@@ -74,40 +73,26 @@ export const createInvoice = async (req, res, next) => {
     // ==============================
     for (const item of items) {
       const product = await Product.findById(item.productId).session(session);
-
-      // ❌ STOP IF PRODUCT NOT FOUND
       if (!product) {
         throw new AppError(messages.product.notExist, 404);
       }
 
       const unitType = item.unitType || "UNIT";
-
-      // ==============================
-      // BOX / UNIT CALCULATION
-      // ==============================
       const quantityInUnits =
         unitType === "BOX"
           ? item.quantity * product.unitsPerBox
           : item.quantity;
 
-      // ❌ OUT OF STOCK CHECK
       if (product.stock < quantityInUnits) {
         throw new AppError(messages.product.outOfStock, 400);
       }
 
-      // ==============================
-      // PRICE LOGIC
-      // ==============================
       const finalUnitPrice =
         paymentMethod === paymentMethods.CASH
           ? product.unitPrice
           : item.unitPrice ?? product.unitPrice;
-
       const totalPrice = finalUnitPrice * quantityInUnits;
 
-      // ==============================
-      // PUSH ITEM
-      // ==============================
       updatedItems.push({
         productId: product._id,
         quantity: item.quantity,
@@ -116,12 +101,8 @@ export const createInvoice = async (req, res, next) => {
         totalPrice,
       });
 
-      // ==============================
-      // UPDATE STOCK
-      // ==============================
       product.stock -= quantityInUnits;
       product.totalUnits = product.stock;
-
       await product.save({ session });
     }
 
@@ -151,7 +132,6 @@ export const createInvoice = async (req, res, next) => {
     }
 
     const createdInvoice = await invoice.save({ session });
-
     await session.commitTransaction();
 
     return res.status(201).json({
@@ -159,7 +139,6 @@ export const createInvoice = async (req, res, next) => {
       message: messages.invoice.created,
       data: createdInvoice,
     });
-
   } catch (error) {
     await session.abortTransaction();
     return next(error);
