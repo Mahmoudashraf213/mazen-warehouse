@@ -173,6 +173,46 @@ export const updateProduct = async (req, res, next) => {
 };
 
 
+// Update Product Stock
+export const updateProductStock = async (req, res, next) => {
+  const { productId } = req.params;
+  const { quantity, operation } = req.body;
+
+  const product = await Product.findById(productId);
+
+  if (!product) {
+    return next(
+      new AppError(messages.product.notExist, 404)
+    );
+  }
+
+  if (operation === "ADD") {
+    product.stock += quantity;
+  }
+
+  if (operation === "REMOVE") {
+    if (product.stock < quantity) {
+      return next(
+        new AppError(messages.product.outOfStock, 400)
+      );
+    }
+
+    product.stock -= quantity;
+  }
+
+  product.totalUnits =
+    product.stock * product.unitsPerBox;
+
+  const updatedProduct = await product.save();
+
+  return res.status(200).json({
+    success: true,
+    message: "Stock updated successfully",
+    data: updatedProduct,
+  });
+};
+
+
 // Get All Products
 export const getAllProducts = async (req, res, next) => {
   const { name, minPrice, maxPrice } = req.query;

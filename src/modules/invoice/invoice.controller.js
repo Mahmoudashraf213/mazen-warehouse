@@ -18,11 +18,22 @@ const applyInvoiceCalculations = (invoice) => {
 
   invoice.subTotal = subTotal;
   invoice.totalAmount = subTotal - (invoice.discount || 0);
-  invoice.dueAmount = invoice.totalAmount - (invoice.paidAmount || 0);
 
-  if (invoice.dueAmount <= 2) {
+  const paid = invoice.paidAmount || 0;
+
+  invoice.dueAmount = Math.max(invoice.totalAmount - paid, 0);
+
+  // STATUS LOGIC (FIXED)
+  if (invoice.paymentMethod === paymentMethods.CASH) {
+    invoice.paidAmount = invoice.totalAmount;
+    invoice.dueAmount = 0;
     invoice.status = invoiceStatus.PAID;
-  } else if (invoice.paidAmount > 0) {
+    return;
+  }
+
+  if (invoice.dueAmount === 0) {
+    invoice.status = invoiceStatus.PAID;
+  } else if (paid > 0) {
     invoice.status = invoiceStatus.PARTIAL;
   } else {
     invoice.status = invoiceStatus.UNPAID;
@@ -31,76 +42,131 @@ const applyInvoiceCalculations = (invoice) => {
 
 // Create Invoice
 export const createInvoice = async (req, res, next) => {
-  const { customerId, items, discount = 0, paidAmount = 0, paymentMethod } =
-    req.body;
+  const session = await mongoose.startSession();
+  session.startTransaction();
 
-  let customer = null;
+  const {
+    customerId,
+    items,
+    discount = 0,
+    paidAmount = 0,
+    paymentMethod,
+  } = req.body;
 
-  if (customerId) {
-    customer = await Customer.findById(customerId);
-    if (!customer) {
-      return next(new AppError(messages.customer.notExist, 404));
+  try {
+    let customer = null;
+
+    // ==============================
+    // CUSTOMER CHECK
+    // ==============================
+    if (customerId) {
+      customer = await Customer.findById(customerId).session(session);
+
+      if (!customer) {
+        throw new AppError(messages.customer.notExist, 404);
+      }
     }
-  }
 
-  const updatedItems = [];
+    const updatedItems = [];
 
-  for (const item of items) {
-    const product = await Product.findById(item.productId);
+    // ==============================
+    // ITEMS LOOP
+    // ==============================
+    for (const item of items) {
+      const product = await Product.findById(item.productId).session(session);
 
-    if (!product) {
-      return next(new AppError(messages.product.notExist, 404));
+      // ❌ STOP IF PRODUCT NOT FOUND
+      if (!product) {
+        throw new AppError(messages.product.notExist, 404);
+      }
+
+      const unitType = item.unitType || "UNIT";
+
+      // ==============================
+      // BOX / UNIT CALCULATION
+      // ==============================
+      const quantityInUnits =
+        unitType === "BOX"
+          ? item.quantity * product.unitsPerBox
+          : item.quantity;
+
+      // ❌ OUT OF STOCK CHECK
+      if (product.stock < quantityInUnits) {
+        throw new AppError(messages.product.outOfStock, 400);
+      }
+
+      // ==============================
+      // PRICE LOGIC
+      // ==============================
+      const finalUnitPrice =
+        paymentMethod === paymentMethods.CASH
+          ? product.unitPrice
+          : item.unitPrice ?? product.unitPrice;
+
+      const totalPrice = finalUnitPrice * quantityInUnits;
+
+      // ==============================
+      // PUSH ITEM
+      // ==============================
+      updatedItems.push({
+        productId: product._id,
+        quantity: item.quantity,
+        unitType,
+        unitPrice: finalUnitPrice,
+        totalPrice,
+      });
+
+      // ==============================
+      // UPDATE STOCK
+      // ==============================
+      product.stock -= quantityInUnits;
+      product.totalUnits = product.stock;
+
+      await product.save({ session });
     }
 
-    if (product.stock < item.quantity) {
-      return next(new AppError(messages.product.outOfStock, 400));
-    }
-
-    updatedItems.push({
-      productId: product._id,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      totalPrice: 0,
+    // ==============================
+    // CREATE INVOICE
+    // ==============================
+    const invoice = new Invoice({
+      customerId,
+      items: updatedItems,
+      discount,
+      paidAmount,
+      paymentMethod,
     });
 
-    product.stock -= item.quantity;
-    await product.save();
+    applyInvoiceCalculations(invoice);
+
+    // ==============================
+    // CREDIT LOGIC
+    // ==============================
+    if (
+      paymentMethod === paymentMethods.CREDIT &&
+      customer &&
+      customer.allowCredit
+    ) {
+      customer.balance += invoice.dueAmount;
+      await customer.save({ session });
+    }
+
+    const createdInvoice = await invoice.save({ session });
+
+    await session.commitTransaction();
+
+    return res.status(201).json({
+      success: true,
+      message: messages.invoice.created,
+      data: createdInvoice,
+    });
+
+  } catch (error) {
+    await session.abortTransaction();
+    return next(error);
+  } finally {
+    session.endSession();
   }
-
-  const invoice = new Invoice({
-    customerId,
-    items: updatedItems,
-    discount,
-    paidAmount,
-    paymentMethod,
-  });
-
-  // apply calculations 
-  applyInvoiceCalculations(invoice);
-
-  // credit logic
-  if (
-    paymentMethod === paymentMethods.CREDIT &&
-    customer &&
-    customer.allowCredit
-  ) {
-    customer.balance += invoice.dueAmount;
-    await customer.save();
-  }
-
-  const createdInvoice = await invoice.save();
-
-  if (!createdInvoice) {
-    return next(new AppError(messages.invoice.failToCreate, 500));
-  }
-
-  return res.status(201).json({
-    success: true,
-    message: messages.invoice.created,
-    data: createdInvoice,
-  });
 };
-
 // Update Invoice
 export const updateInvoice = async (req, res, next) => {
   const { invoiceId } = req.params;
@@ -115,9 +181,8 @@ export const updateInvoice = async (req, res, next) => {
   if (items?.length) {
     for (const updatedItem of items) {
       const oldItem = invoice.items.find(
-        (item) => item.productId.toString() === updatedItem.productId
+        (item) => item.productId.toString() === updatedItem.productId.toString()
       );
-
       if (!oldItem) {
         return next(new AppError(messages.invoice.itemNotFound, 404));
       }
@@ -185,7 +250,7 @@ export const getAllInvoices = async (req, res, next) => {
     .select();
 
   const invoices = await apiFeature.mongooseQuery
-    .populate("items.productId") 
+    .populate("items.productId")
     .populate("customerId");
 
   if (!invoices || invoices.length === 0) {
@@ -243,6 +308,7 @@ export const deleteInvoiceById = async (req, res, next) => {
 
     if (product) {
       product.stock += item.quantity;
+      product.totalUnits = product.stock * product.unitsPerBox;
       await product.save();
     }
   }
@@ -355,8 +421,8 @@ export const getInvoicePrintHTML = async (req, res, next) => {
 
       <tbody>
         ${invoice.items
-          .map(
-            (item) => `
+      .map(
+        (item) => `
           <tr>
             <td>${item.productId?.name || "N/A"}</td>
             <td>${item.quantity}</td>
@@ -364,8 +430,8 @@ export const getInvoicePrintHTML = async (req, res, next) => {
             <td>${item.totalPrice}</td>
           </tr>
         `
-          )
-          .join("")}
+      )
+      .join("")}
       </tbody>
     </table>
 

@@ -38,7 +38,11 @@ export const generalFields = {
     joi.object({
       productId: joi.string().hex().length(24).required(),
       quantity: joi.number().min(1).required(),
-      unitPrice: joi.number().min(0).required(),
+      unitPrice: joi.number().min(0).optional(),
+      unitType: joi.string()
+        .valid("UNIT", "BOX")
+        .default("UNIT")
+        .optional(),
     })
   ),
   returnItems: joi.array().items(

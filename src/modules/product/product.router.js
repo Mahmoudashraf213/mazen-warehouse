@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { isValid } from "../../middleware/vaildation.js";
 import { asyncHandler } from "../../middleware/asyncHandler.js";
-import { addProduct, deleteProductById, getAllProducts, getProductById, updateProduct } from "./product.controller.js";
-import { addProductSchema, deleteProductSchema, getProductByIdSchema, updateProductSchema } from "./product.validation.js";
+import { addProduct, deleteProductById, getAllProducts, getProductById, updateProduct, updateProductStock } from "./product.controller.js";
+import { addProductSchema, deleteProductSchema, getProductByIdSchema, updateProductSchema, updateProductStockSchema } from "./product.validation.js";
 import { isAuthenticated } from "../../middleware/authentication.js";
 import { isAuthorized } from "../../middleware/autheraization.js";
 import { roles } from "../../utils/constant/enum.js";
@@ -23,6 +23,14 @@ productRouter.put("/update/:productId",
   isAuthorized([roles.USER, roles.ADMIN]),
   isValid(updateProductSchema),
   asyncHandler(updateProduct)
+);
+
+productRouter.patch(
+  "/stock/:productId",
+  isAuthenticated(),
+  isAuthorized([roles.USER, roles.ADMIN]),
+  isValid(updateProductStockSchema),
+  asyncHandler(updateProductStock)
 );
 
 
