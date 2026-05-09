@@ -173,22 +173,23 @@ export const updateInvoice = async (req, res, next) => {
   const { items, discount, paidAmount, paymentMethod } = req.body;
 
   const invoice = await Invoice.findById(invoiceId);
-
   if (!invoice) {
     return next(new AppError(messages.invoice.notExist, 404));
   }
+
+  const oldDueAmount = invoice.dueAmount || 0;
 
   if (items?.length) {
     for (const updatedItem of items) {
       const oldItem = invoice.items.find(
         (item) => item.productId.toString() === updatedItem.productId.toString()
       );
+
       if (!oldItem) {
         return next(new AppError(messages.invoice.itemNotFound, 404));
       }
 
       const product = await Product.findById(updatedItem.productId);
-
       if (!product) {
         return next(new AppError(messages.product.notExist, 404));
       }
@@ -202,7 +203,8 @@ export const updateInvoice = async (req, res, next) => {
       }
 
       product.stock -= difference;
-      product.totalUnits = product.stock * product.unitsPerBox;
+      product.totalUnits = product.stock;
+      product.boxesInStock = Math.floor(product.stock / product.unitsPerBox);
       await product.save();
 
       oldItem.quantity = newQuantity;
@@ -211,19 +213,19 @@ export const updateInvoice = async (req, res, next) => {
     }
   }
 
-  if (discount !== undefined) {
-    invoice.discount = discount;
-  }
-
-  if (paidAmount !== undefined) {
-    invoice.paidAmount = paidAmount;
-  }
-
-  if (paymentMethod) {
-    invoice.paymentMethod = paymentMethod;
-  }
+  if (discount !== undefined) invoice.discount = discount;
+  if (paidAmount !== undefined) invoice.paidAmount = paidAmount;
+  if (paymentMethod) invoice.paymentMethod = paymentMethod;
 
   applyInvoiceCalculations(invoice);
+
+  if (invoice.customerId) {
+    const customer = await Customer.findById(invoice.customerId);
+    if (customer) {
+      customer.balance = customer.balance - oldDueAmount + invoice.dueAmount;
+      await customer.save();
+    }
+  }
 
   const updatedInvoice = await invoice.save();
 
@@ -232,7 +234,6 @@ export const updateInvoice = async (req, res, next) => {
     message: messages.invoice.updated,
     data: updatedInvoice,
   });
-
 };
 
 // Get All Invoices
