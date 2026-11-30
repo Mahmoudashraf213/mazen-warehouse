@@ -72,7 +72,7 @@ export const updateProduct = async (req, res, next) => {
     description,
     unitPrice,
     unitsPerBox,
-    boxesInStock,
+    stock,
     retailPrice,
   } = req.body;
 
@@ -114,18 +114,18 @@ export const updateProduct = async (req, res, next) => {
   const finalUnitsPerBox =
     unitsPerBox ?? product.unitsPerBox;
 
-  const finalBoxesInStock =
-    boxesInStock ?? product.boxesInStock;
+  const finalStock =
+    stock ?? product.stock;
 
   // calculations
   const boxPrice =
     finalUnitPrice * finalUnitsPerBox;
 
-  const stock =
-    finalBoxesInStock * finalUnitsPerBox;
+  const finalBoxesInStock =
+    Math.floor(finalStock / (finalUnitsPerBox || 1));
 
   const totalUnits =
-    stock;
+    finalStock;
 
   // update fields
   product.name =
@@ -144,7 +144,7 @@ export const updateProduct = async (req, res, next) => {
     finalBoxesInStock;
 
   product.stock =
-    stock;
+    finalStock;
 
   product.boxPrice =
     boxPrice;
@@ -200,8 +200,10 @@ export const updateProductStock = async (req, res, next) => {
     product.stock -= quantity;
   }
 
-  product.totalUnits =
-    product.stock * product.unitsPerBox;
+  product.totalUnits = product.stock;
+  product.boxesInStock = Math.floor(
+    product.stock / (product.unitsPerBox || 1)
+  );
 
   const updatedProduct = await product.save();
 
